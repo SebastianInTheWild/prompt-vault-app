@@ -1,0 +1,23 @@
+# Für Portainer (Stack aus Git-Repository). Werte kommen aus den Stack-Umgebungsvariablen.
+# Kein veröffentlichter Port: Erreichbar im Netzwerk ProxyNetwork unter prompt-vault:3000.
+services:
+  prompt-vault:
+    build: .
+    container_name: prompt-vault
+    environment:
+      AUTH_TOKEN: ${AUTH_TOKEN:?AUTH_TOKEN fehlt}
+      REPO_URL: ${REPO_URL:?REPO_URL fehlt}
+      GIT_USER_NAME: ${GIT_USER_NAME:-Prompt Vault}
+      GIT_USER_EMAIL: ${GIT_USER_EMAIL:-prompt-vault@localhost}
+    volumes:
+      - vault-data:/data
+    networks:
+      - ProxyNetwork
+    restart: unless-stopped
+
+volumes:
+  vault-data:
+
+networks:
+  ProxyNetwork:
+    external: true

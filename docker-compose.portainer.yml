@@ -7,6 +7,8 @@ services:
     image: prompt-vault:local
     pull_policy: never
     container_name: prompt-vault
+    labels:
+      - wud.watch=false   # lokal gebautes Image, keine Registry
     environment:
       AUTH_TOKEN: ${AUTH_TOKEN:?AUTH_TOKEN fehlt}
       REPO_URL: ${REPO_URL:?REPO_URL fehlt}

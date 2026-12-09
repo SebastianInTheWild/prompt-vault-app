@@ -1,4 +1,6 @@
-# Für Portainer (Stack aus Git-Repository). Werte kommen aus den Stack-Umgebungsvariablen.
+# Für Portainer (Stack aus Git-Repository). Alle Variablen sind optional: Einstellungen wie Entra-Anbindung,
+# Zugang und Daten-Repo lassen sich auch in der Web-Oberfläche (Einrichtung/Einstellungen) pflegen.
+# Eine hier gesetzte Variable hat Vorrang und ist dann in der Oberfläche gesperrt.
 # Kein veröffentlichter Port: Erreichbar im Netzwerk ProxyNetwork unter prompt-vault:3000.
 services:
   prompt-vault:
@@ -11,20 +13,25 @@ services:
       - wud.watch=false   # lokal gebautes Image, keine Registry
     environment:
       # Privates DATEN-Repo (Prompts), Clone-URL ohne Zugangsdaten; Token getrennt in GITHUB_TOKEN
-      REPO_URL: ${REPO_URL:?REPO_URL fehlt (URL des privaten Daten-Repos)}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:?GITHUB_TOKEN fehlt}
-      # Anmeldung über Entra ID (empfohlen). Alle fünf setzen, sonst bleibt der Login aus.
+      REPO_URL: ${REPO_URL:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GIT_USER_NAME: ${GIT_USER_NAME:-}
+      GIT_USER_EMAIL: ${GIT_USER_EMAIL:-}
+      # Anmeldung über Entra ID
       ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
       ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
       ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
-      # Zugang pflegst du in Entra (App-Rolle). ALLOWED_USERS ist nur eine optionale Zusatzliste.
-      REQUIRED_ROLE: ${REQUIRED_ROLE-PromptVault.User}
+      # Zugang pflegst du in Entra (App-Rollen) oder unter Einstellungen
+      REQUIRED_ROLE: ${REQUIRED_ROLE-}
+      ADMIN_ROLE: ${ADMIN_ROLE:-}
+      ADMIN_USERS: ${ADMIN_USERS:-}
       ALLOWED_USERS: ${ALLOWED_USERS:-}
-      # Optionaler fester Token (Notzugang). Leer lassen, wenn nur Entra-Tokens gelten sollen.
+      # Optionaler fester Notfall-Token (darf auch die Einstellungen verwalten). Leer lassen, wenn nicht gewünscht.
       AUTH_TOKEN: ${AUTH_TOKEN:-}
-      GIT_USER_NAME: ${GIT_USER_NAME:-Prompt Vault}
-      GIT_USER_EMAIL: ${GIT_USER_EMAIL:-prompt-vault@localhost}
+      # Optional: eigener Schlüssel für die Verschlüsselung der gespeicherten Geheimnisse, fester Setup-Code
+      SETTINGS_KEY: ${SETTINGS_KEY:-}
+      SETUP_CODE: ${SETUP_CODE:-}
     volumes:
       - vault-data:/data
     networks:

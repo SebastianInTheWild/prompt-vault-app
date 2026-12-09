@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompt Vault – Einstellungen</title>
+<style>
+  :root { color-scheme: light dark; --bd: color-mix(in srgb, currentColor 18%, transparent); --mut: color-mix(in srgb, currentColor 60%, transparent); --acc: #2f6fed; --err: #d33; --ok: #1a8f4a; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; display: flex; justify-content: center; padding: 24px 16px; }
+  main { width: min(680px, 100%); display: flex; flex-direction: column; gap: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  h1 { margin: 0; font-size: 22px; } h2 { margin: 0 0 4px; font-size: 17px; }
+  section { border: 1px solid var(--bd); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--mut); }
+  input, textarea, button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--bd); border-radius: 6px; padding: 8px 10px; }
+  input, textarea { width: 100%; color: CanvasText; }
+  input:disabled, textarea:disabled { opacity: .55; }
+  button { cursor: pointer; } button:hover { border-color: var(--acc); }
+  button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .hint { color: var(--mut); font-size: 13px; margin: 0; }
+  .msg { font-size: 14px; min-height: 1.3em; margin: 0; } .msg.err { color: var(--err); } .msg.ok { color: var(--ok); }
+  .env { font-size: 11px; border: 1px solid var(--bd); border-radius: 99px; padding: 0 7px; margin-left: 6px; }
+  .pill { display: inline-block; font-size: 12px; border-radius: 99px; padding: 1px 8px; border: 1px solid var(--bd); }
+  .pill.ok { color: var(--ok); border-color: var(--ok); } .pill.no { color: var(--err); border-color: var(--err); }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Einstellungen</h1><a href="/"><button>Zurück zu den Prompts</button></a></header>
+  <p id="top" class="msg"></p>
+
+  <section id="secRepo" hidden>
+    <h2>Daten-Repo <span id="repoState" class="pill"></span></h2>
+    <p class="hint">Privates Repo mit den Prompts. Beim Ändern der URL wird das Repo neu geklont; der bisherige Klon bleibt als Sicherung auf dem Volume liegen.</p>
+    <label>Repo-URL<input id="repoUrl"></label>
+    <label>Zugangstoken (leer lassen = unverändert)<input id="repoToken" type="password" autocomplete="off" placeholder="●●●●●●●● (gesetzt)"></label>
+    <label style="flex-direction:row;align-items:center;gap:8px"><input id="repoRemove" type="checkbox" style="width:auto"> Gespeichertes Token entfernen</label>
+    <div class="row">
+      <label style="flex:1">Git-Name<input id="userName"></label>
+      <label style="flex:1">Git-E-Mail<input id="userEmail"></label>
+    </div>
+    <div class="row"><button id="saveRepo" class="primary">Prüfen und speichern</button></div>
+    <p id="mRepo" class="msg"></p>
+  </section>
+
+  <section id="secAccess" hidden>
+    <h2>Zugang</h2>
+    <p class="hint">Wer sich anmelden darf, pflegst du bevorzugt in Entra: Unternehmensanwendungen → Prompt Vault → Benutzer und Gruppen (Rollen unten). Die Listen sind eine Ergänzung.</p>
+    <label>Rolle für Benutzer (leer = keine Rollenprüfung)<input id="requiredRole"></label>
+    <label>Rolle für Administratoren<input id="adminRole"></label>
+    <label>Zusätzlich erlaubte Benutzer (UPN/E-Mail oder Objekt-ID, einer pro Zeile)<textarea id="allowedUsers" rows="3"></textarea></label>
+    <label>Administratoren (UPN/E-Mail oder Objekt-ID, einer pro Zeile)<textarea id="adminUsers" rows="3"></textarea></label>
+    <div class="row"><button id="saveAccess" class="primary">Speichern</button></div>
+    <p id="mAccess" class="msg"></p>
+  </section>
+
+  <section id="secEntra" hidden>
+    <h2>Entra-Anbindung</h2>
+    <p class="hint">Zugangsdaten der App-Registrierung. Änderungen wirken sofort; prüfe sie sorgfältig, ein falsches Secret sperrt die Anmeldung aus. (Notfall: fester AUTH_TOKEN im Stack.)</p>
+    <label>Öffentliche Adresse<input id="publicUrl"></label>
+    <label>Mandanten-ID<input id="tenantId"></label>
+    <label>Client-ID<input id="clientId"></label>
+    <label>Client-Secret (leer lassen = unverändert)<input id="clientSecret" type="password" autocomplete="off" placeholder="●●●●●●●● (gesetzt)"></label>
+    <div class="row"><button id="saveEntra" class="primary">Speichern</button></div>
+    <p id="mEntra" class="msg"></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const say = (id, text, kind = "") => { const el = $(id); el.textContent = text; el.className = "msg " + kind; };
+let legacy = false, view = null;
+
+function token() { try { return localStorage.getItem("pv_token") || ""; } catch { return ""; } }
+async function api(path, method = "GET", body) {
+  const headers = { "Content-Type": "application/json", "X-Requested-With": "prompt-vault" };
+  if (legacy) headers.Authorization = "Bearer " + token();
+  const res = await fetch("/api/settings" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (res.status === 401) { if (legacy) throw new Error("Nicht angemeldet. Öffne zuerst die Hauptseite."); location.href = "/auth/login"; return new Promise(() => {}); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Fehler " + res.status);
+  return data;
+}
+const lines = (id) => $(id).value.split("\n").map((x) => x.trim()).filter(Boolean);
+
+function mark(id, source) {
+  const el = $(id); el.disabled = source === "env";
+  const lab = el.closest("label");
+  if (lab && !lab.querySelector(".env") && source === "env") { const s = document.createElement("span"); s.className = "env"; s.textContent = "per Umgebungsvariable"; lab.prepend(s); lab.firstChild; }
+}
+
+function render(v) {
+  view = v;
+  for (const s of ["secRepo", "secAccess", "secEntra"]) $(s).hidden = false;
+  const r = v.repo;
+  $("repoUrl").value = r.url; $("userName").value = r.userName; $("userEmail").value = r.userEmail;
+  $("repoState").textContent = r.ready ? "bereit" : "nicht eingerichtet"; $("repoState").className = "pill " + (r.ready ? "ok" : "no");
+  $("repoToken").placeholder = r.hasToken ? "●●●●●●●● (gesetzt)" : "github_pat_…";
+  $("requiredRole").value = v.entra.requiredRole; $("adminRole").value = v.entra.adminRole;
+  $("allowedUsers").value = v.allowedUsers.join("\n"); $("adminUsers").value = v.adminUsers.join("\n");
+  $("publicUrl").value = v.publicUrl; $("tenantId").value = v.entra.tenantId; $("clientId").value = v.entra.clientId;
+  $("clientSecret").placeholder = v.entra.hasSecret ? "●●●●●●●● (gesetzt)" : "";
+  const s = v.sources;
+  mark("repoUrl", s.repoUrl); mark("repoToken", s.repoToken); mark("userName", s.userName); mark("userEmail", s.userEmail);
+  mark("requiredRole", s.requiredRole); mark("adminRole", s.adminRole); mark("allowedUsers", s.allowedUsers);
+  mark("publicUrl", s.publicUrl); mark("tenantId", s.tenantId); mark("clientId", s.clientId); mark("clientSecret", s.clientSecret);
+}
+
+async function save(btn, msg, fn) {
+  $(btn).disabled = true; say(msg, "Speichere …");
+  try { render(await fn()); say(msg, "Gespeichert.", "ok"); } catch (e) { say(msg, e.message, "err"); }
+  $(btn).disabled = false;
+}
+
+$("saveRepo").onclick = () => save("saveRepo", "mRepo", () => api("/repo", "PUT", {
+  url: $("repoUrl").value, token: $("repoToken").value, removeToken: $("repoRemove").checked,
+  userName: $("userName").value, userEmail: $("userEmail").value,
+}).then((v) => { $("repoToken").value = ""; $("repoRemove").checked = false; return v; }));
+$("saveAccess").onclick = () => save("saveAccess", "mAccess", () => {
+  const b = { allowedUsers: lines("allowedUsers"), adminUsers: lines("adminUsers") };
+  if (!$("requiredRole").disabled) b.requiredRole = $("requiredRole").value;
+  if (!$("adminRole").disabled) b.adminRole = $("adminRole").value;
+  if ($("allowedUsers").disabled) delete b.allowedUsers;
+  return api("/access", "PUT", b);
+});
+$("saveEntra").onclick = () => save("saveEntra", "mEntra", () => {
+  const b = {};
+  for (const [k, id] of [["publicUrl", "publicUrl"], ["tenantId", "tenantId"], ["clientId", "clientId"], ["clientSecret", "clientSecret"]]) {
+    if (!$(id).disabled && $(id).value.trim()) b[k] = $(id).value.trim();
+  }
+  return api("/entra", "PUT", b).then((v) => { $("clientSecret").value = ""; return v; });
+});
+
+(async () => {
+  try {
+    const cfg = await (await fetch("/auth/config")).json();
+    if (cfg.setup) { location.href = "/setup.html"; return; }
+    legacy = !cfg.entra;
+    render(await api(""));
+  } catch (e) { say("top", e.message, "err"); }
+})();
+</script>
+</body>
+</html>

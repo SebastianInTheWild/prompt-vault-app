@@ -8,8 +8,7 @@ import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { PromptStore, slugify, isValidId } from "./store.js";
-import { createApp } from "./app.js";
-import { TokenStore } from "./auth.js";
+import { makeApp } from "./testkit.js";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
 
@@ -164,10 +163,9 @@ test("End-to-End: REST + MCP mit echtem SDK-Client, 401 ohne Token", async () =>
   const token = "test-token-0123456789abcdef";
   const store = new PromptStore({ dir, gitEnabled: false });
   await store.init();
-  const tokens = new TokenStore(path.join(dir, "..", `tokens-${path.basename(dir)}.json`));
-  await tokens.init();
-  const server = createApp(store, { legacyToken: token, tokens, sessionSecret: "s".repeat(40) }).listen(0);
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const kit = await makeApp({ store, env: { AUTH_TOKEN: token } });
+  const server = kit.server;
+  const base = kit.base;
   try {
     assert.equal((await fetch(`${base}/healthz`)).status, 200);
     assert.equal((await fetch(`${base}/api/prompts`)).status, 401);
@@ -212,7 +210,7 @@ test("End-to-End: REST + MCP mit echtem SDK-Client, 401 ohne Token", async () =>
     assert.equal((await client.callTool({ name: "delete_prompt", arguments: { id: "mcp-prompt" } })).isError, true);
     await client.close();
   } finally {
-    server.close();
+    await kit.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

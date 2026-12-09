@@ -50,7 +50,8 @@
     <div id="tags"></div>
   </header>
   <div id="list"></div>
-  <div id="userbar" hidden><span id="who"></span><button id="tokens">Tokens</button><button id="logout">Abmelden</button></div>
+  <div id="banner" hidden style="padding:8px 12px;font-size:13px;border-top:1px solid var(--bd);background:color-mix(in srgb,#d33 12%,transparent)">Das Daten-Repo ist noch nicht eingerichtet. <a id="bannerLink" href="/settings.html">Jetzt unter Einstellungen eintragen</a></div>
+  <div id="userbar" hidden><span id="who"></span><a id="settingsLink" href="/settings.html" hidden><button>Einstellungen</button></a><button id="tokens">Tokens</button><button id="logout">Abmelden</button></div>
 </aside>
 <dialog id="tokdlg">
   <h3>API-Tokens</h3>
@@ -190,11 +191,25 @@ $("tokcopy").onclick = async () => { try { await navigator.clipboard.writeText(l
 $("logout").onclick = async () => { try { await fetch("/auth/logout", { method: "POST", headers: { "X-Requested-With": "prompt-vault" } }); } finally { location.href = "/auth/login"; } };
 
 (async () => {
-  try { entra = (await (await fetch("/auth/config")).json()).entra; } catch {}
-  if (entra) {
-    const me = await api("/me");
-    $("who").textContent = me.user ? me.user.name + " (" + me.user.email + ")" : "";
-    $("userbar").hidden = false;
+  try {
+    const cfg = await (await fetch("/auth/config")).json();
+    if (cfg.setup) { location.href = "/setup.html"; return; }
+    entra = cfg.entra;
+  } catch {}
+  let me = null;
+  try { me = await api("/me"); } catch {}
+  if (me) {
+    if (entra) {
+      $("who").textContent = me.user ? me.user.name + " (" + me.user.email + ")" : "";
+      $("userbar").hidden = false;
+    } else {
+      // nur AUTH_TOKEN: keine Benutzer, keine Token-Verwaltung
+      $("who").textContent = "Notfall-Token"; $("tokens").hidden = true; $("logout").hidden = true;
+      $("userbar").hidden = !me.admin;
+    }
+    $("settingsLink").hidden = !me.admin;
+    $("banner").hidden = me.repoReady !== false;
+    if (me.repoReady === false && !me.admin) $("bannerLink").hidden = true;
   }
   guard(refresh);
 })();

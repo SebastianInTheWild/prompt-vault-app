@@ -154,31 +154,46 @@ export interface EntraConfig {
   tenantId: string;
   clientId: string;
   clientSecret: string;
-  publicUrl: string;
+  /** Fehlt sie, wird die Adresse aus der Anfrage abgeleitet (hinter Proxy: X-Forwarded-*). */
+  publicUrl?: string;
   /** Optionale Zusatzliste (UPN/E-Mail oder Objekt-ID). */
   allowedUsers: string[];
   /** App-Rolle, die im ID-Token (Claim "roles") stehen muss; Pflege in Entra unter "Benutzer und Gruppen". */
   requiredRole?: string;
+  /** Rolle für Administratoren (Einstellungen). */
+  adminRole?: string;
+  /** Administratoren per UPN/E-Mail oder Objekt-ID. */
+  adminUsers?: string[];
   authority?: string; // nur für Tests überschreibbar
+}
+
+/** Hooks, über die der Login persistente Änderungen anstößt (z. B. ersten Administrator merken). */
+export interface LoginHooks {
+  addAdmin?: (id: string) => Promise<void>;
 }
 
 export interface SessionUser {
   sub: string;
   name: string;
   email: string;
+  admin: boolean;
 }
 
 const SESSION_SECONDS = 8 * 3600;
 
-export function entraRouter(cfg: EntraConfig, secret: string) {
+export function entraRouter(cfg: EntraConfig, secret: string, hooks: LoginHooks = {}) {
   const authority = (cfg.authority ?? `https://login.microsoftonline.com/${cfg.tenantId}`).replace(/\/$/, "");
-  const redirectUri = `${cfg.publicUrl.replace(/\/$/, "")}/auth/callback`;
-  const secure = cfg.publicUrl.startsWith("https://");
-  const allowed = new Set(cfg.allowedUsers.map((u) => u.trim().toLowerCase()).filter(Boolean));
+  const origin = (req: Request) => (cfg.publicUrl ?? `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
+  const redirectUri = (req: Request) => `${origin(req)}/auth/callback`;
+  const isSecure = (req: Request) => origin(req).startsWith("https://");
+  const norm = (a?: string[]) => new Set((a ?? []).map((u) => u.trim().toLowerCase()).filter(Boolean));
+  const allowed = norm(cfg.allowedUsers);
+  const admins = norm(cfg.adminUsers);
   const jwks = createRemoteJWKSet(new URL(`${authority}/discovery/v2.0/keys`));
   const router = express.Router();
 
-  router.get("/login", (_req, res) => {
+  router.get("/login", (req, res) => {
+    const secure = isSecure(req);
     const state = randomBytes(16).toString("base64url");
     const nonce = randomBytes(16).toString("base64url");
     const verifier = randomBytes(32).toString("base64url");
@@ -190,7 +205,7 @@ export function entraRouter(cfg: EntraConfig, secret: string) {
     const q = new URLSearchParams({
       client_id: cfg.clientId,
       response_type: "code",
-      redirect_uri: redirectUri,
+      redirect_uri: redirectUri(req),
       response_mode: "query",
       scope: "openid profile email",
       state,
@@ -202,6 +217,7 @@ export function entraRouter(cfg: EntraConfig, secret: string) {
   });
 
   router.get("/callback", async (req, res) => {
+    const secure = isSecure(req);
     const clear = cookie("pv_oidc", "", { maxAge: 0, secure, path: "/auth" });
     const fail = (code: number, msg: string) => {
       res.append("Set-Cookie", clear);
@@ -224,7 +240,7 @@ export function entraRouter(cfg: EntraConfig, secret: string) {
           client_secret: cfg.clientSecret,
           grant_type: "authorization_code",
           code: req.query.code,
-          redirect_uri: redirectUri,
+          redirect_uri: redirectUri(req),
           code_verifier: saved.verifier,
           scope: "openid profile email",
         }),
@@ -238,12 +254,21 @@ export function entraRouter(cfg: EntraConfig, secret: string) {
       const oid = String(payload.oid ?? payload.sub ?? "").toLowerCase();
       const roles = Array.isArray(payload.roles) ? payload.roles.map(String) : [];
       const byRole = !!cfg.requiredRole && roles.includes(cfg.requiredRole);
+      const adminRole = !!cfg.adminRole && roles.includes(cfg.adminRole);
       const byList = allowed.has(email) || allowed.has(oid);
-      if (!email || !(byRole || byList)) {
-        console.warn(`Anmeldung abgelehnt (weder Rolle ${cfg.requiredRole ?? "-"} noch ALLOWED_USERS): ${email || oid}`);
+      let admin = adminRole || admins.has(email) || admins.has(oid);
+      if (!email || !(byRole || byList || admin)) {
+        console.warn(`Anmeldung abgelehnt (weder Rolle ${cfg.requiredRole ?? "-"} noch Liste): ${email || oid}`);
         return fail(403, "Dein Konto ist für diesen Dienst nicht freigegeben.");
       }
-      const user: SessionUser = { sub: oid, name: String(payload.name ?? email), email };
+      // Ist noch gar kein Administrator festgelegt, wird der erste berechtigte Benutzer einer (siehe README).
+      if (!admin && !cfg.adminRole && admins.size === 0) {
+        admin = true;
+        console.warn(`Noch kein Administrator festgelegt: ${email} wird als Administrator gemerkt.`);
+        await hooks.addAdmin?.(email).catch((e) => console.error("Administrator konnte nicht gespeichert werden:", e));
+        admins.add(email);
+      }
+      const user: SessionUser = { sub: oid, name: String(payload.name ?? email), email, admin };
       res.append("Set-Cookie", clear);
       res.append(
         "Set-Cookie",
@@ -258,7 +283,7 @@ export function entraRouter(cfg: EntraConfig, secret: string) {
 
   router.post("/logout", (req, res) => {
     if (req.headers["x-requested-with"] !== "prompt-vault") return void res.status(403).json({ error: "Verboten" });
-    res.append("Set-Cookie", cookie("pv_session", "", { maxAge: 0, secure }));
+    res.append("Set-Cookie", cookie("pv_session", "", { maxAge: 0, secure: isSecure(req) }));
     res.status(204).end();
   });
 
@@ -268,7 +293,8 @@ export function entraRouter(cfg: EntraConfig, secret: string) {
 /* ---------- Middleware ---------- */
 
 export interface AuthDeps {
-  legacyToken?: string;
+  /** Wird bei jeder Anfrage gelesen, damit Änderungen ohne Neustart wirken. */
+  legacyToken: () => string | undefined;
   tokens: TokenStore;
   sessionSecret: string;
 }
@@ -281,14 +307,15 @@ export function bearerOf(req: Request): string | null {
 export function sessionOf(req: Request, secret: string): SessionUser | null {
   const s = unsign<SessionUser & { exp: number }>(parseCookies(req.headers.cookie).pv_session, secret);
   if (!s || s.exp < Date.now()) return null;
-  return { sub: s.sub, name: s.name, email: s.email };
+  return { sub: s.sub, name: s.name, email: s.email, admin: s.admin === true };
 }
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export function createAuth(d: AuthDeps) {
-  const bearerOk = (bt: string): { via: "token"; owner?: string } | null => {
-    if (d.legacyToken && safeEqual(bt, d.legacyToken)) return { via: "token" };
+  const bearerOk = (bt: string): { via: "token"; owner?: string; legacy?: boolean } | null => {
+    const legacy = d.legacyToken();
+    if (legacy && safeEqual(bt, legacy)) return { via: "token", legacy: true };
     const rec = d.tokens.verify(bt);
     return rec ? { via: "token", owner: rec.owner } : null;
   };
@@ -308,6 +335,7 @@ export function createAuth(d: AuthDeps) {
       const ok = bearerOk(bt);
       if (!ok) return deny(res);
       res.locals.via = "token";
+      res.locals.legacyAdmin = !!ok.legacy; // fester Notfall-Token darf die Einstellungen verwalten
       return next();
     }
     const u = sessionOf(req, d.sessionSecret);
@@ -326,5 +354,12 @@ export function createAuth(d: AuthDeps) {
     res.status(403).json({ error: "Nur mit Anmeldung über Entra" });
   };
 
-  return { mcp, api, sessionOnly };
+  /** Einstellungen: Administrator-Sitzung oder fester Notfall-Token. */
+  const adminOnly = (_req: Request, res: Response, next: NextFunction) => {
+    const u = res.locals.user as SessionUser | undefined;
+    if (u?.admin || res.locals.legacyAdmin) return next();
+    res.status(403).json({ error: "Nur für Administratoren" });
+  };
+
+  return { mcp, api, sessionOnly, adminOnly };
 }

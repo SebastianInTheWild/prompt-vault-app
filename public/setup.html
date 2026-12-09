@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompt Vault – Einrichtung</title>
+<style>
+  :root { color-scheme: light dark; --bd: color-mix(in srgb, currentColor 18%, transparent); --mut: color-mix(in srgb, currentColor 60%, transparent); --acc: #2f6fed; --err: #d33; --ok: #1a8f4a; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; display: flex; justify-content: center; padding: 24px 16px; }
+  main { width: min(640px, 100%); display: flex; flex-direction: column; gap: 16px; }
+  h1 { margin: 0; font-size: 22px; }
+  h2 { margin: 0 0 4px; font-size: 17px; }
+  section { border: 1px solid var(--bd); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  section.off { opacity: .5; pointer-events: none; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--mut); }
+  input, textarea, button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--bd); border-radius: 6px; padding: 8px 10px; }
+  input, textarea { width: 100%; color: CanvasText; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--acc); }
+  button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .hint { color: var(--mut); font-size: 13px; margin: 0; }
+  .msg { font-size: 14px; min-height: 1.3em; margin: 0; }
+  .msg.err { color: var(--err); } .msg.ok { color: var(--ok); }
+  .code { font: 600 28px ui-monospace, Consolas, monospace; letter-spacing: 3px; text-align: center; padding: 10px; border: 1px dashed var(--acc); border-radius: 8px; }
+  .tabs { display: flex; gap: 6px; } .tabs button.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Prompt Vault einrichten</h1>
+  <p class="hint">Diese Einrichtung läuft nur einmal, solange noch keine Anmeldung konfiguriert ist. Danach pflegst du alles unter <b>Einstellungen</b>.</p>
+
+  <section id="s0">
+    <h2>1. Setup-Code</h2>
+    <p class="hint">Den Code schreibt der Container beim Start ins Log (Portainer → Container → Logs, Zeile „EINRICHTUNGSMODUS“).</p>
+    <label>Setup-Code<input id="code" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters"></label>
+    <div class="row"><button id="codeok" class="primary">Weiter</button></div>
+    <p id="m0" class="msg"></p>
+  </section>
+
+  <section id="s1" class="off">
+    <h2>2. Daten-Repo (privat)</h2>
+    <p class="hint">Ein <b>privates</b> GitHub-Repo, in dem die Prompts liegen. Das Token braucht nur auf dieses Repo die Berechtigung „Contents: Read &amp; Write“. Es wird verschlüsselt gespeichert.</p>
+    <label>Repo-URL<input id="repoUrl" placeholder="https://github.com/<benutzer>/prompt-vault-data.git"></label>
+    <label>Zugangstoken (Fine-grained PAT)<input id="repoToken" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+    <div class="row">
+      <label style="flex:1">Git-Name<input id="userName" placeholder="Prompt Vault"></label>
+      <label style="flex:1">Git-E-Mail<input id="userEmail" placeholder="prompt-vault@example.com"></label>
+    </div>
+    <div class="row"><button id="repoSave" class="primary">Prüfen und speichern</button><button id="repoSkip">Später in den Einstellungen</button></div>
+    <p id="m1" class="msg"></p>
+  </section>
+
+  <section id="s2" class="off">
+    <h2>3. Anmeldung über Microsoft Entra ID</h2>
+    <div class="tabs"><button id="tabAuto" class="on">Automatisch anlegen</button><button id="tabMan">Vorhandene App eintragen</button></div>
+    <label>Öffentliche Adresse dieses Dienstes<input id="publicUrl" placeholder="https://prompt-vault.example.com"></label>
+
+    <div id="auto">
+      <p class="hint">Du meldest dich mit einem Entra-Administrator-Konto an (Geräte-Code). Die App legt die App-Registrierung, die Rollen <i>Benutzer</i> und <i>Administrator</i>, die Unternehmensanwendung und das Client-Secret selbst an und weist dein Konto beiden Rollen zu. Das Admin-Token wird nicht gespeichert.</p>
+      <div class="row"><button id="autoStart" class="primary">Entra-App anlegen</button></div>
+      <div id="dev" hidden>
+        <p class="hint">1. Öffne <a id="devLink" target="_blank" rel="noopener">die Anmeldeseite</a> und gib diesen Code ein:</p>
+        <div class="code" id="devCode"></div>
+        <p class="hint">2. Melde dich mit deinem Administrator-Konto an und bestätige die Berechtigungen. Diese Seite wartet automatisch.</p>
+      </div>
+    </div>
+
+    <div id="man" hidden>
+      <p class="hint">Wenn die App schon existiert (Redirect-URI: <code id="redir"></code>). Die Zugangsregelung musst du hier festlegen.</p>
+      <label>Mandanten-ID<input id="tenantId"></label>
+      <label>Client-ID<input id="clientId"></label>
+      <label>Client-Secret<input id="clientSecret" type="password" autocomplete="off"></label>
+      <label>Erforderliche App-Rolle (leer = keine Rollenprüfung)<input id="requiredRole" value="PromptVault.User"></label>
+      <label>Erlaubte Benutzer (UPN/E-Mail, einer pro Zeile; optional)<textarea id="allowedUsers" rows="3"></textarea></label>
+      <div class="row"><button id="manSave" class="primary">Speichern</button></div>
+    </div>
+    <p id="m2" class="msg"></p>
+  </section>
+
+  <section id="s3" hidden>
+    <h2>Fertig</h2>
+    <p id="doneText">Die Anmeldung ist eingerichtet.</p>
+    <div class="row"><a href="/auth/login"><button class="primary">Jetzt anmelden</button></a></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let code = "";
+const say = (id, text, kind = "") => { const el = $(id); el.textContent = text; el.className = "msg " + kind; };
+
+async function call(path, body) {
+  const res = await fetch("/setup/" + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "Content-Type": "application/json", "X-Setup-Code": code },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 404 && !data.status) { location.href = "/"; return new Promise(() => {}); }
+  if (!res.ok && !data.status) throw new Error(data.error || "Fehler " + res.status);
+  return data;
+}
+const enable = (id, on) => $(id).classList.toggle("off", !on);
+
+$("codeok").onclick = async () => {
+  code = $("code").value.trim();
+  try {
+    const st = await call("state");
+    say("m0", "Code akzeptiert.", "ok");
+    $("s0").classList.add("off");
+    enable("s1", true); enable("s2", true);
+    $("publicUrl").value = st.publicUrlGuess;
+    $("redir").textContent = st.publicUrlGuess + "/auth/callback";
+    if (st.repoReady) { $("repoUrl").value = st.repoUrl; say("m1", "Daten-Repo ist bereits eingerichtet.", "ok"); }
+  } catch (e) { say("m0", e.message, "err"); }
+};
+$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") $("codeok").click(); });
+
+$("repoSave").onclick = async () => {
+  $("repoSave").disabled = true; say("m1", "Prüfe Zugang und klone …");
+  try {
+    await call("repo", { url: $("repoUrl").value, token: $("repoToken").value, userName: $("userName").value, userEmail: $("userEmail").value });
+    $("repoToken").value = "";
+    say("m1", "Daten-Repo ist eingerichtet.", "ok");
+  } catch (e) { say("m1", e.message, "err"); }
+  $("repoSave").disabled = false;
+};
+$("repoSkip").onclick = () => say("m1", "Übersprungen – du kannst das Repo später unter Einstellungen eintragen.");
+
+$("tabAuto").onclick = () => { $("auto").hidden = false; $("man").hidden = true; $("tabAuto").classList.add("on"); $("tabMan").classList.remove("on"); };
+$("tabMan").onclick = () => { $("auto").hidden = true; $("man").hidden = false; $("tabMan").classList.add("on"); $("tabAuto").classList.remove("on"); };
+$("publicUrl").oninput = () => { $("redir").textContent = $("publicUrl").value.replace(/\/$/, "") + "/auth/callback"; };
+
+function finished(text) { $("s2").hidden = true; $("s1").hidden = true; $("s0").hidden = true; $("s3").hidden = false; $("doneText").textContent = text; }
+
+$("autoStart").onclick = async () => {
+  $("autoStart").disabled = true; say("m2", "Starte Geräte-Anmeldung …");
+  try {
+    const s = await call("entra/device/start", { publicUrl: $("publicUrl").value });
+    $("devCode").textContent = s.userCode;
+    $("devLink").href = s.verificationUri; $("devLink").textContent = s.verificationUri;
+    $("dev").hidden = false; say("m2", "Warte auf die Anmeldung …");
+    const wait = Math.max(3, s.interval || 5) * 1000;
+    const deadline = Date.now() + s.expiresIn * 1000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, wait));
+      const p = await call("entra/device/poll", { sessionId: s.sessionId });
+      if (p.status === "pending") continue;
+      if (p.status === "done") {
+        finished(`Die Entra-App wurde angelegt. ${p.adminUpn} ist Administrator. Das Client-Secret läuft am ${p.secretExpires} ab (Erneuerung später in den Einstellungen oder per Skript).`);
+        return;
+      }
+      throw new Error(p.message || "Fehlgeschlagen");
+    }
+    throw new Error("Zeit abgelaufen. Bitte erneut starten.");
+  } catch (e) { say("m2", e.message, "err"); $("dev").hidden = true; }
+  $("autoStart").disabled = false;
+};
+
+$("manSave").onclick = async () => {
+  try {
+    await call("entra/manual", {
+      tenantId: $("tenantId").value, clientId: $("clientId").value, clientSecret: $("clientSecret").value,
+      publicUrl: $("publicUrl").value, requiredRole: $("requiredRole").value,
+      allowedUsers: $("allowedUsers").value.split("\n").map((x) => x.trim()).filter(Boolean),
+    });
+    finished("Die Entra-Zugangsdaten sind gespeichert. Der erste Benutzer, der sich anmeldet und berechtigt ist, wird Administrator.");
+  } catch (e) { say("m2", e.message, "err"); }
+};
+</script>
+</body>
+</html>

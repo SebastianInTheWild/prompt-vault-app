@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
 import matter from "gray-matter";
+import { gitRun } from "./git.js";
 
 export interface PromptMeta {
   id: string;
@@ -47,13 +47,10 @@ export function isValidId(id: unknown): id is string {
   return typeof id === "string" && id.length <= 100 && ID_RE.test(id);
 }
 
-function run(cmd: string, args: string[], cwd: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(cmd, args, { cwd }, (err, stdout, stderr) => {
-      if (err) reject(new Error(`${cmd} ${args.join(" ")}: ${stderr || err.message}`));
-      else resolve(stdout);
-    });
-  });
+export class NotReadyError extends Error {
+  constructor() {
+    super("Daten-Repo ist noch nicht eingerichtet");
+  }
 }
 
 export class PromptStore {
@@ -61,18 +58,45 @@ export class PromptStore {
   private dir: string;
   private gitEnabled: boolean;
   private gitPush: boolean;
+  private token?: string;
+  private ready: boolean;
 
-  constructor(opts: StoreOptions) {
+  /** Ohne `dir` startet der Speicher unkonfiguriert (Einrichtungsmodus) und lehnt Zugriffe ab. */
+  constructor(opts?: Partial<StoreOptions> & { token?: string }) {
+    this.dir = path.resolve(opts?.dir ?? ".");
+    this.ready = !!opts?.dir;
+    this.gitEnabled = opts?.gitEnabled ?? true;
+    this.gitPush = opts?.gitPush ?? false;
+    this.token = opts?.token;
+  }
+
+  isReady(): boolean {
+    return this.ready;
+  }
+
+  /** Stellt Ordner und Git-Verhalten zur Laufzeit um; null = zurück in den unkonfigurierten Zustand. */
+  configure(opts: { dir: string; gitEnabled: boolean; gitPush: boolean; token?: string } | null): void {
+    if (!opts) {
+      this.ready = false;
+      return;
+    }
     this.dir = path.resolve(opts.dir);
-    this.gitEnabled = opts.gitEnabled ?? true;
-    this.gitPush = opts.gitPush ?? false;
+    this.gitEnabled = opts.gitEnabled;
+    this.gitPush = opts.gitPush;
+    this.token = opts.token;
+    this.ready = true;
+  }
+
+  private assertReady(): void {
+    if (!this.ready) throw new NotReadyError();
   }
 
   async init(): Promise<void> {
+    if (!this.ready) return;
     await fs.mkdir(this.dir, { recursive: true });
     if (this.gitEnabled && this.gitPush) {
       try {
-        await run("git", ["pull", "--rebase", "--autostash"], this.dir);
+        await gitRun(["pull", "--rebase", "--autostash"], this.dir, this.token);
       } catch (e) {
         console.error("git pull fehlgeschlagen:", (e as Error).message);
       }
@@ -93,10 +117,11 @@ export class PromptStore {
     if (!this.gitEnabled) return;
     const f = `${id}.md`;
     try {
-      if (action === "delete") await run("git", ["rm", "--cached", "--ignore-unmatch", "-q", "--", f], this.dir);
-      else await run("git", ["add", "--", f], this.dir);
-      await run("git", ["commit", "--only", "-m", `${action} prompt: ${title}`, "--", f], this.dir);
-      if (this.gitPush) await run("git", ["push"], this.dir);
+      const t = this.token;
+      if (action === "delete") await gitRun(["rm", "--cached", "--ignore-unmatch", "-q", "--", f], this.dir, t);
+      else await gitRun(["add", "--", f], this.dir, t);
+      await gitRun(["commit", "--only", "-m", `${action} prompt: ${title}`, "--", f], this.dir, t);
+      if (this.gitPush) await gitRun(["push"], this.dir, t);
     } catch (e) {
       console.error("git-Fehler:", (e as Error).message);
     }
@@ -126,6 +151,7 @@ export class PromptStore {
   }
 
   async get(id: string): Promise<Prompt | null> {
+    this.assertReady();
     if (!isValidId(id)) return null;
     try {
       return this.parse(id, await fs.readFile(this.file(id), "utf8"));
@@ -135,6 +161,7 @@ export class PromptStore {
   }
 
   private async all(): Promise<Prompt[]> {
+    this.assertReady();
     const names = await fs.readdir(this.dir).catch(() => [] as string[]);
     const out: Prompt[] = [];
     for (const n of names) {
@@ -171,6 +198,7 @@ export class PromptStore {
 
   create(input: { title: string; content: string; tags?: string[]; description?: string }): Promise<Prompt> {
     return this.enqueue(async () => {
+      this.assertReady();
       const base = slugify(input.title);
       let id = base;
       for (let n = 2; ; n++) {

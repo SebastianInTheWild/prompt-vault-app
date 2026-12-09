@@ -8,9 +8,8 @@ import type { AddressInfo } from "node:net";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { PromptStore } from "./store.js";
-import { createApp } from "./app.js";
 import { TokenStore, loadSessionSecret } from "./auth.js";
+import { makeApp } from "./testkit.js";
 
 const TENANT = "11111111-2222-3333-4444-555555555555";
 const CLIENT = "cccccccc-0000-0000-0000-000000000001";
@@ -55,22 +54,16 @@ async function mockIdp() {
   return { base, codes, close: () => server.close() };
 }
 
-async function setup(allowed = "sebastian@example.com", requiredRole?: string) {
-  const dir = await mkdtemp(path.join(tmpdir(), "pva-"));
+async function setup(allowed = "sebastian@example.com", requiredRole?: string, extraEnv: Record<string, string> = {}) {
   const idp = await mockIdp();
-  const store = new PromptStore({ dir: path.join(dir, "prompts"), gitEnabled: false });
-  await store.init();
-  const tokens = new TokenStore(path.join(dir, "data", "tokens.json"));
-  await tokens.init();
-  const server = http.createServer();
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const app = createApp(store, {
-    tokens,
-    sessionSecret: SECRET,
-    entra: { tenantId: TENANT, clientId: CLIENT, clientSecret: SECRET, publicUrl: base, allowedUsers: allowed.split(",").filter(Boolean), requiredRole, authority: `${idp.base}/${TENANT}` },
+  const kit = await makeApp({
+    env: (b) => ({
+      ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: CLIENT, ENTRA_CLIENT_SECRET: SECRET, PUBLIC_URL: b,
+      ALLOWED_USERS: allowed, REQUIRED_ROLE: requiredRole ?? "none", ...extraEnv,
+    }),
+    entraAuthority: `${idp.base}/${TENANT}`,
   });
-  server.on("request", app);
+  const { base, tokens, dir } = kit;
 
   /** Führt den kompletten Login durch und liefert das Session-Cookie bzw. die Fehlerantwort. */
   async function login(claims: Record<string, unknown>, tamper?: (cb: URL) => void) {
@@ -94,8 +87,8 @@ async function setup(allowed = "sebastian@example.com", requiredRole?: string) {
   }
 
   return {
-    base, idp, tokens, dir, login,
-    close: async () => { server.close(); idp.close(); await rm(dir, { recursive: true, force: true }); },
+    base, idp, tokens, dir, login, kit,
+    close: async () => { idp.close(); await kit.close(); },
   };
 }
 
@@ -104,7 +97,7 @@ const me = { preferred_username: "Sebastian@Example.com", name: "Sebastian", oid
 test("Entra-Login: Erfolg, Session-Cookie, /api/me", async () => {
   const s = await setup();
   try {
-    assert.deepEqual(await fetch(`${s.base}/auth/config`).then((r) => r.json()), { entra: true });
+    assert.deepEqual(await fetch(`${s.base}/auth/config`).then((r) => r.json()), { entra: true, setup: false });
     assert.equal((await fetch(`${s.base}/api/me`)).status, 401);
     const { res, session, setCookie } = await s.login(me);
     assert.equal(res.status, 302);
@@ -113,7 +106,8 @@ test("Entra-Login: Erfolg, Session-Cookie, /api/me", async () => {
     assert.match(setCookie!, /HttpOnly/);
     assert.match(setCookie!, /SameSite=Lax/);
     const body = await fetch(`${s.base}/api/me`, { headers: { Cookie: session! } }).then((r) => r.json());
-    assert.deepEqual(body, { via: "session", user: { name: "Sebastian", email: "sebastian@example.com" } });
+    // Noch kein Administrator festgelegt: der erste berechtigte Benutzer wird Administrator
+    assert.deepEqual(body, { via: "session", user: { name: "Sebastian", email: "sebastian@example.com", admin: true }, admin: true, repoReady: true });
     // Manipuliertes Cookie wird abgelehnt
     assert.equal((await fetch(`${s.base}/api/me`, { headers: { Cookie: session! + "x" } })).status, 401);
   } finally { await s.close(); }
@@ -157,15 +151,16 @@ test("Zugriff über App-Rolle aus Entra (ohne Benutzerliste)", async () => {
     assert.ok(ok.session);
     assert.equal((await fetch(`${s.base}/api/me`, { headers: { Cookie: ok.session! } })).status, 200);
 
-    // gültig angemeldet in Entra, aber ohne Rolle -> abgelehnt
-    const noRole = await s.login({ ...me });
+    // ein anderes Konto (kein Administrator): ohne Rolle -> abgelehnt
+    const other = { preferred_username: "andere@example.com", name: "Andere", oid: "oid-77" };
+    const noRole = await s.login({ ...other });
     assert.equal(noRole.res.status, 403);
     assert.equal(noRole.session, undefined);
     // andere Rolle -> abgelehnt
-    const wrong = await s.login({ ...me, roles: ["Anderes.Recht"] });
+    const wrong = await s.login({ ...other, roles: ["Anderes.Recht"] });
     assert.equal(wrong.res.status, 403);
     // roles ist kein Array -> abgelehnt
-    const bad = await s.login({ ...me, roles: "PromptVault.User" });
+    const bad = await s.login({ ...other, roles: "PromptVault.User" });
     assert.equal(bad.res.status, 403);
   } finally { await s.close(); }
 });
@@ -268,4 +263,38 @@ test("Session-Secret wird erzeugt und wiederverwendet", async () => {
     assert.equal(await loadSessionSecret(dir), a);
     assert.equal(await loadSessionSecret(dir, "e".repeat(40)), "e".repeat(40));
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("Administratoren: per Rolle oder Liste, normale Benutzer ohne Einstellungen, CSRF-Header, erster Benutzer wird Administrator", async () => {
+  const s = await setup("user@example.com,boss@example.com", "", { ADMIN_ROLE: "PromptVault.Admin", ADMIN_USERS: "chef@example.com" });
+  try {
+    const user = await s.login({ preferred_username: "user@example.com", name: "U", oid: "o-u" });
+    const meUser = await fetch(`${s.base}/api/me`, { headers: { Cookie: user.session! } }).then((r) => r.json()) as { admin: boolean };
+    assert.equal(meUser.admin, false);
+    assert.equal((await fetch(`${s.base}/api/settings`, { headers: { Cookie: user.session! } })).status, 403);
+
+    const byRole = await s.login({ preferred_username: "boss@example.com", name: "B", oid: "o-b", roles: ["PromptVault.Admin"] });
+    const c = { Cookie: byRole.session! };
+    assert.equal((await fetch(`${s.base}/api/settings`, { headers: c })).status, 200);
+    const body = JSON.stringify({ allowedUsers: ["user@example.com", "boss@example.com", "neu@example.com"] });
+    assert.equal((await fetch(`${s.base}/api/settings/access`, { method: "PUT", headers: { ...c, "Content-Type": "application/json" }, body })).status, 403, "ohne CSRF-Header");
+    // ALLOWED_USERS ist per Env gesetzt -> 409; erlaubt ist das Ändern der Rollen nicht (ADMIN_ROLE per Env)
+    assert.equal((await fetch(`${s.base}/api/settings/access`, { method: "PUT", headers: { ...c, ...XRW, "Content-Type": "application/json" }, body })).status, 409);
+
+    // Administrator nur über die Liste (nicht in ALLOWED_USERS, ohne Rolle) darf sich anmelden
+    const byList = await s.login({ preferred_username: "chef@example.com", name: "C", oid: "o-c" });
+    assert.equal(byList.res.status, 302);
+    assert.equal((await fetch(`${s.base}/api/settings`, { headers: { Cookie: byList.session! } })).status, 200);
+  } finally { await s.close(); }
+
+  // Noch kein Administrator festgelegt: der erste berechtigte Benutzer wird Administrator und gemerkt, der zweite nicht
+  const t = await setup("erster@example.com,zweiter@example.com");
+  try {
+    const a = await t.login({ preferred_username: "erster@example.com", name: "E", oid: "o-1" });
+    assert.equal((await fetch(`${t.base}/api/me`, { headers: { Cookie: a.session! } }).then((r) => r.json()) as { admin: boolean }).admin, true);
+    assert.deepEqual(t.kit.settings.get().adminUsers, ["erster@example.com"]);
+    const b = await t.login({ preferred_username: "zweiter@example.com", name: "Z", oid: "o-2" });
+    assert.equal((await fetch(`${t.base}/api/me`, { headers: { Cookie: b.session! } }).then((r) => r.json()) as { admin: boolean }).admin, false);
+    assert.equal((await fetch(`${t.base}/api/settings`, { headers: { Cookie: b.session! } })).status, 403);
+  } finally { await t.close(); }
 });

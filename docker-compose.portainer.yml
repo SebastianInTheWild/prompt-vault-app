@@ -2,7 +2,10 @@
 # Kein veröffentlichter Port: Erreichbar im Netzwerk ProxyNetwork unter prompt-vault:3000.
 services:
   prompt-vault:
-    build: .
+    # Image wird vorab auf dem Host gebaut (Docker-API /build mit Git-URL als Kontext),
+    # weil Compose-Builds über den Portainer-Agent nicht funktionieren.
+    image: prompt-vault:local
+    pull_policy: never
     container_name: prompt-vault
     environment:
       AUTH_TOKEN: ${AUTH_TOKEN:?AUTH_TOKEN fehlt}

@@ -7,6 +7,7 @@
 <style>
   :root { color-scheme: light dark; --bd: color-mix(in srgb, currentColor 18%, transparent); --mut: color-mix(in srgb, currentColor 60%, transparent); --acc: #2f6fed; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; font: 15px/1.45 system-ui, sans-serif; height: 100vh; display: grid; grid-template-columns: 340px 1fr; }
   aside { border-right: 1px solid var(--bd); display: flex; flex-direction: column; min-height: 0; }
   main { padding: 16px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
@@ -30,6 +31,15 @@
   .item span { color: var(--mut); font-size: 13px; }
   .empty { padding: 16px; color: var(--mut); }
   #status { color: var(--mut); font-size: 13px; min-height: 1.4em; }
+  #userbar { padding: 8px 12px; border-top: 1px solid var(--bd); display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  #userbar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mut); }
+  dialog { border: 1px solid var(--bd); border-radius: 10px; padding: 16px; width: min(560px, 94vw); background: Canvas; color: CanvasText; }
+  dialog h3 { margin: 0 0 4px; }
+  .hint { color: var(--mut); font-size: 13px; margin: 0 0 10px; }
+  .tok { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--bd); }
+  .tok small { color: var(--mut); }
+  #tokshow { white-space: pre-wrap; word-break: break-all; border: 1px solid var(--acc); border-radius: 6px; padding: 8px; font-size: 12.5px; }
+  select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--bd); border-radius: 6px; padding: 7px 6px; }
   @media (max-width: 760px) { body { grid-template-columns: 1fr; height: auto; } aside { border-right: 0; border-bottom: 1px solid var(--bd); max-height: 55vh; } }
 </style>
 </head>
@@ -40,7 +50,20 @@
     <div id="tags"></div>
   </header>
   <div id="list"></div>
+  <div id="userbar" hidden><span id="who"></span><button id="tokens">Tokens</button><button id="logout">Abmelden</button></div>
 </aside>
+<dialog id="tokdlg">
+  <h3>API-Tokens</h3>
+  <p class="hint">Für MCP und REST. Ein neues Token wird nur einmal angezeigt.</p>
+  <div id="toklist"></div>
+  <div class="row" style="margin-top:10px">
+    <input id="tokname" placeholder="Name, z. B. Claude Code" aria-label="Token-Name">
+    <select id="tokdays" aria-label="Gültigkeit"><option value="30">30 Tage</option><option value="90" selected>90 Tage</option><option value="365">1 Jahr</option><option value="0">unbegrenzt</option></select>
+    <button id="tokmake" class="primary">Erstellen</button>
+  </div>
+  <pre id="tokshow" hidden></pre>
+  <div class="row" style="margin-top:10px"><button id="tokcopy" hidden>Befehl kopieren</button><button id="tokclose">Schließen</button><span id="tokstatus" class="hint"></span></div>
+</dialog>
 <main>
   <input id="title" placeholder="Titel" aria-label="Titel">
   <input id="desc" placeholder="Beschreibung (optional)" aria-label="Beschreibung">
@@ -68,12 +91,16 @@ function token(force) {
   return t;
 }
 
+let entra = false;
+
 async function api(path, opts = {}, retry = true) {
-  const res = await fetch("/api" + path, {
-    ...opts,
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token(false) },
-  });
-  if (res.status === 401 && retry) { token(true); return api(path, opts, false); }
+  const headers = { "Content-Type": "application/json", "X-Requested-With": "prompt-vault" };
+  if (!entra) headers.Authorization = "Bearer " + token(false);
+  const res = await fetch("/api" + path, { ...opts, headers });
+  if (res.status === 401 && retry) {
+    if (entra) { location.href = "/auth/login"; return new Promise(() => {}); }
+    token(true); return api(path, opts, false);
+  }
   if (!res.ok) throw new Error(res.status + " " + (await res.text().catch(() => "")));
   return res.status === 204 ? null : res.json();
 }
@@ -132,7 +159,45 @@ $("del").onclick = () => guard(async () => {
   await api("/prompts/" + encodeURIComponent(sel), { method: "DELETE" });
   fill(null); await refresh(); say("Gelöscht.");
 });
-guard(refresh);
+/* ---- Entra-Login und Token-Verwaltung ---- */
+let lastCmd = "";
+const dlg = $("tokdlg");
+async function loadTokens() {
+  const list = await api("/tokens");
+  $("toklist").innerHTML = list.length
+    ? list.map((t) => `<div class="tok"><div><b>${esc(t.name)}</b> <code>${esc(t.prefix)}…</code><br><small>erstellt ${esc(t.created.slice(0, 10))} · ${t.expires ? "läuft ab " + esc(t.expires.slice(0, 10)) : "unbegrenzt"}${t.lastUsed ? " · zuletzt benutzt " + esc(t.lastUsed.slice(0, 10)) : ""}</small></div><button class="danger" data-rev="${esc(t.id)}">Widerrufen</button></div>`).join("")
+    : '<div class="empty">Noch keine Tokens.</div>';
+}
+$("tokens").onclick = () => guard(async () => { $("tokshow").hidden = true; $("tokcopy").hidden = true; await loadTokens(); dlg.showModal(); });
+$("tokclose").onclick = () => dlg.close();
+$("toklist").onclick = (e) => {
+  const id = e.target.closest("[data-rev]")?.dataset.rev;
+  if (id && confirm("Token wirklich widerrufen? Clients mit diesem Token verlieren sofort den Zugriff.")) {
+    guard(async () => { await api("/tokens/" + encodeURIComponent(id), { method: "DELETE" }); await loadTokens(); });
+  }
+};
+$("tokmake").onclick = () => guard(async () => {
+  const name = $("tokname").value.trim();
+  if (!name) return ($("tokstatus").textContent = "Bitte einen Namen eingeben.");
+  const t = await api("/tokens", { method: "POST", body: JSON.stringify({ name, days: Number($("tokdays").value) }) });
+  lastCmd = `claude mcp add --transport http prompt-vault ${location.origin}/mcp --header "Authorization: Bearer ${t.token}"`;
+  $("tokshow").textContent = "Token (wird nur jetzt angezeigt):\n" + t.token + "\n\nClaude Code:\n" + lastCmd;
+  $("tokshow").hidden = false; $("tokcopy").hidden = false; $("tokname").value = "";
+  $("tokstatus").textContent = "";
+  await loadTokens();
+});
+$("tokcopy").onclick = async () => { try { await navigator.clipboard.writeText(lastCmd); $("tokstatus").textContent = "Kopiert."; } catch { $("tokstatus").textContent = "Kopieren nicht möglich – bitte manuell markieren."; } };
+$("logout").onclick = async () => { try { await fetch("/auth/logout", { method: "POST", headers: { "X-Requested-With": "prompt-vault" } }); } finally { location.href = "/auth/login"; } };
+
+(async () => {
+  try { entra = (await (await fetch("/auth/config")).json()).entra; } catch {}
+  if (entra) {
+    const me = await api("/me");
+    $("who").textContent = me.user ? me.user.name + " (" + me.user.email + ")" : "";
+    $("userbar").hidden = false;
+  }
+  guard(refresh);
+})();
 </script>
 </body>
 </html>

@@ -1,16 +1,48 @@
+import path from "node:path";
 import { PromptStore } from "./store.js";
 import { createApp } from "./app.js";
+import { TokenStore, loadSessionSecret, type EntraConfig } from "./auth.js";
 
-const token = process.env.AUTH_TOKEN ?? "";
-if (token.length < 16) {
-  console.error("AUTH_TOKEN fehlt oder ist kürzer als 16 Zeichen.");
+const env = process.env;
+const legacyToken = env.AUTH_TOKEN ?? "";
+if (legacyToken && legacyToken.length < 16) {
+  console.error("AUTH_TOKEN ist kürzer als 16 Zeichen.");
   process.exit(1);
 }
-const port = Number(process.env.PORT ?? 3000);
+
+let entra: EntraConfig | undefined;
+if (env.ENTRA_TENANT_ID || env.ENTRA_CLIENT_ID || env.ENTRA_CLIENT_SECRET) {
+  const missing = ["ENTRA_TENANT_ID", "ENTRA_CLIENT_ID", "ENTRA_CLIENT_SECRET", "PUBLIC_URL", "ALLOWED_USERS"].filter((k) => !env[k]);
+  if (missing.length) {
+    console.error(`Entra-Login unvollständig konfiguriert, es fehlt: ${missing.join(", ")}`);
+    process.exit(1);
+  }
+  entra = {
+    tenantId: env.ENTRA_TENANT_ID!,
+    clientId: env.ENTRA_CLIENT_ID!,
+    clientSecret: env.ENTRA_CLIENT_SECRET!,
+    publicUrl: env.PUBLIC_URL!,
+    allowedUsers: env.ALLOWED_USERS!.split(","),
+    authority: env.ENTRA_AUTHORITY || undefined,
+  };
+}
+if (!legacyToken && !entra) {
+  console.error("Keine Authentifizierung konfiguriert: AUTH_TOKEN (min. 16 Zeichen) oder Entra-Variablen setzen.");
+  process.exit(1);
+}
+
+const dataDir = env.DATA_DIR ?? "./data";
+const tokens = new TokenStore(env.TOKENS_FILE ?? path.join(dataDir, "tokens.json"));
+await tokens.init();
+const sessionSecret = await loadSessionSecret(dataDir, env.SESSION_SECRET);
+
+const port = Number(env.PORT ?? 3000);
 const store = new PromptStore({
-  dir: process.env.PROMPTS_DIR ?? "./prompts",
-  gitEnabled: (process.env.GIT_ENABLED ?? "true") === "true",
-  gitPush: process.env.GIT_PUSH === "true",
+  dir: env.PROMPTS_DIR ?? "./prompts",
+  gitEnabled: (env.GIT_ENABLED ?? "true") === "true",
+  gitPush: env.GIT_PUSH === "true",
 });
 await store.init();
-createApp(store, token).listen(port, () => console.log(`Prompt Vault läuft auf Port ${port}`));
+createApp(store, { legacyToken: legacyToken || undefined, entra, tokens, sessionSecret }).listen(port, () =>
+  console.log(`Prompt Vault läuft auf Port ${port} (Login: ${entra ? "Entra" : "nur Token"}${legacyToken ? ", AUTH_TOKEN aktiv" : ""})`),
+);

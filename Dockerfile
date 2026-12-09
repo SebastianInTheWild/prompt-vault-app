@@ -9,6 +9,7 @@ RUN apk add --no-cache git
 WORKDIR /app
 ENV NODE_ENV=production \
     PROMPTS_DIR=/data/repo/prompts \
+    DATA_DIR=/data \
     GIT_PUSH=true \
     PORT=3000
 COPY --from=build /app/node_modules ./node_modules

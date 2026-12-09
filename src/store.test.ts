@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { PromptStore, slugify, isValidId } from "./store.js";
 import { createApp } from "./app.js";
+import { TokenStore } from "./auth.js";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
 
@@ -163,7 +164,9 @@ test("End-to-End: REST + MCP mit echtem SDK-Client, 401 ohne Token", async () =>
   const token = "test-token-0123456789abcdef";
   const store = new PromptStore({ dir, gitEnabled: false });
   await store.init();
-  const server = createApp(store, token).listen(0);
+  const tokens = new TokenStore(path.join(dir, "..", `tokens-${path.basename(dir)}.json`));
+  await tokens.init();
+  const server = createApp(store, { legacyToken: token, tokens, sessionSecret: "s".repeat(40) }).listen(0);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
     assert.equal((await fetch(`${base}/healthz`)).status, 200);

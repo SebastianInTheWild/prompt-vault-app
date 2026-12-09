@@ -18,6 +18,8 @@ services:
       ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
       ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Zugang pflegst du in Entra (App-Rolle). ALLOWED_USERS ist nur eine optionale Zusatzliste.
+      REQUIRED_ROLE: ${REQUIRED_ROLE-PromptVault.User}
       ALLOWED_USERS: ${ALLOWED_USERS:-}
       # Optionaler fester Token (Notzugang). Leer lassen, wenn nur Entra-Tokens gelten sollen.
       AUTH_TOKEN: ${AUTH_TOKEN:-}

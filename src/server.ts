@@ -12,9 +12,16 @@ if (legacyToken && legacyToken.length < 16) {
 
 let entra: EntraConfig | undefined;
 if (env.ENTRA_TENANT_ID || env.ENTRA_CLIENT_ID || env.ENTRA_CLIENT_SECRET) {
-  const missing = ["ENTRA_TENANT_ID", "ENTRA_CLIENT_ID", "ENTRA_CLIENT_SECRET", "PUBLIC_URL", "ALLOWED_USERS"].filter((k) => !env[k]);
+  const missing = ["ENTRA_TENANT_ID", "ENTRA_CLIENT_ID", "ENTRA_CLIENT_SECRET", "PUBLIC_URL"].filter((k) => !env[k]);
   if (missing.length) {
     console.error(`Entra-Login unvollständig konfiguriert, es fehlt: ${missing.join(", ")}`);
+    process.exit(1);
+  }
+  // Zugriff wird in Entra gepflegt (App-Rolle). Nicht gesetzt = Standardrolle; leer gesetzt = Rollenprüfung aus.
+  const requiredRole = (env.REQUIRED_ROLE ?? "PromptVault.User").trim() || undefined;
+  const allowedUsers = (env.ALLOWED_USERS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (!requiredRole && allowedUsers.length === 0) {
+    console.error("Zugriff nicht geregelt: REQUIRED_ROLE (Standard PromptVault.User) oder ALLOWED_USERS setzen.");
     process.exit(1);
   }
   entra = {
@@ -22,7 +29,8 @@ if (env.ENTRA_TENANT_ID || env.ENTRA_CLIENT_ID || env.ENTRA_CLIENT_SECRET) {
     clientId: env.ENTRA_CLIENT_ID!,
     clientSecret: env.ENTRA_CLIENT_SECRET!,
     publicUrl: env.PUBLIC_URL!,
-    allowedUsers: env.ALLOWED_USERS!.split(","),
+    allowedUsers,
+    requiredRole,
     authority: env.ENTRA_AUTHORITY || undefined,
   };
 }

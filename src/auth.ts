@@ -155,7 +155,10 @@ export interface EntraConfig {
   clientId: string;
   clientSecret: string;
   publicUrl: string;
+  /** Optionale Zusatzliste (UPN/E-Mail oder Objekt-ID). */
   allowedUsers: string[];
+  /** App-Rolle, die im ID-Token (Claim "roles") stehen muss; Pflege in Entra unter "Benutzer und Gruppen". */
+  requiredRole?: string;
   authority?: string; // nur für Tests überschreibbar
 }
 
@@ -233,8 +236,11 @@ export function entraRouter(cfg: EntraConfig, secret: string) {
       if (payload.tid !== cfg.tenantId) return fail(403, "Falscher Mandant.");
       const email = String(payload.preferred_username ?? payload.email ?? payload.upn ?? "").toLowerCase();
       const oid = String(payload.oid ?? payload.sub ?? "").toLowerCase();
-      if (!email || !(allowed.has(email) || allowed.has(oid))) {
-        console.warn(`Anmeldung abgelehnt (nicht in ALLOWED_USERS): ${email || oid}`);
+      const roles = Array.isArray(payload.roles) ? payload.roles.map(String) : [];
+      const byRole = !!cfg.requiredRole && roles.includes(cfg.requiredRole);
+      const byList = allowed.has(email) || allowed.has(oid);
+      if (!email || !(byRole || byList)) {
+        console.warn(`Anmeldung abgelehnt (weder Rolle ${cfg.requiredRole ?? "-"} noch ALLOWED_USERS): ${email || oid}`);
         return fail(403, "Dein Konto ist für diesen Dienst nicht freigegeben.");
       }
       const user: SessionUser = { sub: oid, name: String(payload.name ?? email), email };

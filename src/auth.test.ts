@@ -55,7 +55,7 @@ async function mockIdp() {
   return { base, codes, close: () => server.close() };
 }
 
-async function setup(allowed = "sebastian@example.com") {
+async function setup(allowed = "sebastian@example.com", requiredRole?: string) {
   const dir = await mkdtemp(path.join(tmpdir(), "pva-"));
   const idp = await mockIdp();
   const store = new PromptStore({ dir: path.join(dir, "prompts"), gitEnabled: false });
@@ -68,7 +68,7 @@ async function setup(allowed = "sebastian@example.com") {
   const app = createApp(store, {
     tokens,
     sessionSecret: SECRET,
-    entra: { tenantId: TENANT, clientId: CLIENT, clientSecret: SECRET, publicUrl: base, allowedUsers: allowed.split(","), authority: `${idp.base}/${TENANT}` },
+    entra: { tenantId: TENANT, clientId: CLIENT, clientSecret: SECRET, publicUrl: base, allowedUsers: allowed.split(",").filter(Boolean), requiredRole, authority: `${idp.base}/${TENANT}` },
   });
   server.on("request", app);
 
@@ -146,6 +146,36 @@ test("Entra-Login: nicht freigegebener Benutzer, falscher state, falsche nonce, 
       const ok = await s2.login({ preferred_username: "egal@example.com", name: "X", oid: "oid-9" });
       assert.equal(ok.res.status, 302);
     } finally { await s2.close(); }
+  } finally { await s.close(); }
+});
+
+test("Zugriff über App-Rolle aus Entra (ohne Benutzerliste)", async () => {
+  const s = await setup("", "PromptVault.User");
+  try {
+    const ok = await s.login({ ...me, roles: ["PromptVault.User", "Andere"] });
+    assert.equal(ok.res.status, 302);
+    assert.ok(ok.session);
+    assert.equal((await fetch(`${s.base}/api/me`, { headers: { Cookie: ok.session! } })).status, 200);
+
+    // gültig angemeldet in Entra, aber ohne Rolle -> abgelehnt
+    const noRole = await s.login({ ...me });
+    assert.equal(noRole.res.status, 403);
+    assert.equal(noRole.session, undefined);
+    // andere Rolle -> abgelehnt
+    const wrong = await s.login({ ...me, roles: ["Anderes.Recht"] });
+    assert.equal(wrong.res.status, 403);
+    // roles ist kein Array -> abgelehnt
+    const bad = await s.login({ ...me, roles: "PromptVault.User" });
+    assert.equal(bad.res.status, 403);
+  } finally { await s.close(); }
+});
+
+test("Rolle und Benutzerliste ergänzen sich", async () => {
+  const s = await setup("liste@example.com", "PromptVault.User");
+  try {
+    assert.equal((await s.login({ preferred_username: "liste@example.com", name: "L", oid: "o1" })).res.status, 302);
+    assert.equal((await s.login({ preferred_username: "rolle@example.com", name: "R", oid: "o2", roles: ["PromptVault.User"] })).res.status, 302);
+    assert.equal((await s.login({ preferred_username: "keins@example.com", name: "K", oid: "o3" })).res.status, 403);
   } finally { await s.close(); }
 });
 

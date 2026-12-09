@@ -15,11 +15,15 @@ Du meldest dich in der Web-UI mit deinem Microsoft-Konto an und erzeugst dort pe
 
 Einrichtung:
 
-1. App-Registrierung anlegen: `pwsh .\scripts\entra-app.ps1` (Device-Code-Login, legt App, Unternehmensanwendung und Secret an, schreibt `entra-app.json`; Datei danach löschen).
-2. Die Werte als Umgebungsvariablen setzen: `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `PUBLIC_URL`, `ALLOWED_USERS`.
+1. App-Registrierung einrichten: `pwsh .\scripts\entra-app.ps1` (Device-Code-Login). Das Skript legt App, App-Rolle `PromptVault.User`, Unternehmensanwendung (mit „Zuweisung erforderlich“) und Secret an, weist dein Konto der Rolle zu und schreibt `entra-app.json` (danach löschen). Es kann wiederholt laufen und ergänzt nur Fehlendes.
+2. Die Werte als Umgebungsvariablen setzen: `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `PUBLIC_URL`.
 3. Neu starten, in der UI anmelden, unten links **Tokens** öffnen und ein Token erzeugen. Die UI zeigt direkt den fertigen `claude mcp add`-Befehl.
 
-Sicherheit: Login per Authorization-Code-Flow mit PKCE, `state` und `nonce`; die ID-Token-Signatur wird gegen die Entra-Schlüssel geprüft, Mandant und Audience werden kontrolliert. Wer nicht in `ALLOWED_USERS` steht, kommt nicht hinein (der Dienst startet ohne diese Liste gar nicht erst). Die Session ist ein signiertes HttpOnly-Cookie (8 Stunden, SameSite=Lax); Schreibzugriffe per Cookie brauchen zusätzlich den Header `X-Requested-With: prompt-vault`. Das Cookie gilt nicht für `/mcp`.
+**Wer Zugang hat, pflegst du in Entra:** Entra-Portal → Unternehmensanwendungen → *Prompt Vault* → *Benutzer und Gruppen* → Benutzer oder Gruppe mit der Rolle *Prompt Vault Benutzer* hinzufügen bzw. entfernen. Der Vault verlangt die Rolle im ID-Token (`REQUIRED_ROLE`, Standard `PromptVault.User`) und prüft das selbst, nicht nur Entra. `ALLOWED_USERS` ist eine optionale Zusatzliste.
+
+Hinweis: Entzieht man jemandem die Rolle, kann er sich nicht mehr anmelden und keine neuen Tokens erzeugen. Bereits ausgestellte API-Tokens gelten aber bis zu ihrem Ablauf weiter; dann den Token in `/data/tokens.json` entfernen oder die Gültigkeit kurz halten.
+
+Sicherheit: Login per Authorization-Code-Flow mit PKCE, `state` und `nonce`; die ID-Token-Signatur wird gegen die Entra-Schlüssel geprüft, Mandant und Audience werden kontrolliert. Der Dienst startet nicht, wenn weder Rolle noch `ALLOWED_USERS` den Zugang regeln. Die Session ist ein signiertes HttpOnly-Cookie (8 Stunden, SameSite=Lax); Schreibzugriffe per Cookie brauchen zusätzlich den Header `X-Requested-With: prompt-vault`. Das Cookie gilt nicht für `/mcp`.
 
 > **Nur hinter einem HTTPS-Reverse-Proxy betreiben.** Das Token wird im Klartext als Bearer-Header übertragen. Der Container lauscht nur auf `127.0.0.1:3000`.
 
@@ -42,9 +46,10 @@ claude mcp add --transport http prompt-vault https://<domain>/mcp --header "Auth
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
-| `ENTRA_TENANT_ID` / `ENTRA_CLIENT_ID` / `ENTRA_CLIENT_SECRET` | – | Entra-Anmeldung (alle drei zusammen mit `PUBLIC_URL` und `ALLOWED_USERS`) |
+| `ENTRA_TENANT_ID` / `ENTRA_CLIENT_ID` / `ENTRA_CLIENT_SECRET` | – | Entra-Anmeldung (alle drei zusammen mit `PUBLIC_URL`) |
 | `PUBLIC_URL` | – | Öffentliche Adresse ohne Slash, Redirect-URI ist `<PUBLIC_URL>/auth/callback` |
-| `ALLOWED_USERS` | – | Erlaubte Konten (UPN/E-Mail oder Objekt-ID, kommagetrennt) |
+| `REQUIRED_ROLE` | `PromptVault.User` | App-Rolle, die im ID-Token stehen muss. Leer setzen schaltet die Rollenprüfung ab (dann ist `ALLOWED_USERS` Pflicht) |
+| `ALLOWED_USERS` | – | Optionale Zusatzliste erlaubter Konten (UPN/E-Mail oder Objekt-ID, kommagetrennt) |
 | `AUTH_TOKEN` | – (≥ 16 Zeichen) | Optionaler fester Token für `/api` und `/mcp`; Pflicht, wenn Entra nicht konfiguriert ist |
 | `DATA_DIR` | `./data` (Image: `/data`) | Ablage für `tokens.json` und `session-secret` |
 | `TOKENS_FILE` / `SESSION_SECRET` | – | Optional: eigener Pfad bzw. fester Session-Schlüssel (≥ 32 Zeichen) |

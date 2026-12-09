@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompt Vault</title>
+<style>
+  :root { color-scheme: light dark; --bd: color-mix(in srgb, currentColor 18%, transparent); --mut: color-mix(in srgb, currentColor 60%, transparent); --acc: #2f6fed; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; height: 100vh; display: grid; grid-template-columns: 340px 1fr; }
+  aside { border-right: 1px solid var(--bd); display: flex; flex-direction: column; min-height: 0; }
+  main { padding: 16px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+  header { padding: 12px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--bd); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  input, textarea, button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--bd); border-radius: 6px; padding: 7px 10px; }
+  input, textarea { width: 100%; }
+  textarea { flex: 1; min-height: 240px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 13.5px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--acc); }
+  button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+  button.danger:hover { border-color: #d33; color: #d33; }
+  #tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { border-radius: 99px; padding: 2px 10px; font-size: 13px; }
+  .chip.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+  .chip small { opacity: .7; margin-left: 4px; }
+  #list { overflow: auto; flex: 1; }
+  .item { padding: 10px 12px; border-bottom: 1px solid var(--bd); cursor: pointer; }
+  .item:hover, .item.sel { background: color-mix(in srgb, var(--acc) 12%, transparent); }
+  .item b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item span { color: var(--mut); font-size: 13px; }
+  .empty { padding: 16px; color: var(--mut); }
+  #status { color: var(--mut); font-size: 13px; min-height: 1.4em; }
+  @media (max-width: 760px) { body { grid-template-columns: 1fr; height: auto; } aside { border-right: 0; border-bottom: 1px solid var(--bd); max-height: 55vh; } }
+</style>
+</head>
+<body>
+<aside>
+  <header>
+    <div class="row"><input id="q" type="search" placeholder="Suchen …" aria-label="Suche"><button id="new" class="primary" title="Neuer Prompt">+</button></div>
+    <div id="tags"></div>
+  </header>
+  <div id="list"></div>
+</aside>
+<main>
+  <input id="title" placeholder="Titel" aria-label="Titel">
+  <input id="desc" placeholder="Beschreibung (optional)" aria-label="Beschreibung">
+  <input id="ptags" placeholder="Tags, kommagetrennt" aria-label="Tags">
+  <textarea id="content" placeholder="Prompt-Text" aria-label="Prompt-Text"></textarea>
+  <div class="row">
+    <button id="save" class="primary">Speichern</button>
+    <button id="copy">Kopieren</button>
+    <button id="del" class="danger">Löschen</button>
+    <span id="status"></span>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let sel = null, active = new Set(), timer;
+
+function token(force) {
+  let t = null;
+  try { t = localStorage.getItem("pv_token"); } catch {}
+  if (!t || force) {
+    t = (prompt("Zugangs-Token (AUTH_TOKEN):") || "").trim();
+    try { localStorage.setItem("pv_token", t); } catch {}
+  }
+  return t;
+}
+
+async function api(path, opts = {}, retry = true) {
+  const res = await fetch("/api" + path, {
+    ...opts,
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token(false) },
+  });
+  if (res.status === 401 && retry) { token(true); return api(path, opts, false); }
+  if (!res.ok) throw new Error(res.status + " " + (await res.text().catch(() => "")));
+  return res.status === 204 ? null : res.json();
+}
+
+const say = (m) => { $("status").textContent = m; clearTimeout(timer); timer = setTimeout(() => ($("status").textContent = ""), 3000); };
+
+async function refresh() {
+  const tags = [...active].join(",");
+  const [items, all] = await Promise.all([
+    api("/prompts?q=" + encodeURIComponent($("q").value) + "&tags=" + encodeURIComponent(tags)),
+    api("/tags"),
+  ]);
+  $("tags").innerHTML = all.map((t) => `<button class="chip${active.has(t.tag) ? " on" : ""}" data-tag="${esc(t.tag)}">${esc(t.tag)}<small>${t.count}</small></button>`).join("");
+  $("list").innerHTML = items.length
+    ? items.map((p) => `<div class="item${p.id === sel ? " sel" : ""}" data-id="${esc(p.id)}"><b>${esc(p.title)}</b><span>${esc(p.description || p.tags.join(", "))}</span></div>`).join("")
+    : '<div class="empty">Keine Prompts gefunden.</div>';
+}
+
+function fill(p) {
+  sel = p ? p.id : null;
+  $("title").value = p?.title ?? "";
+  $("desc").value = p?.description ?? "";
+  $("ptags").value = (p?.tags ?? []).join(", ");
+  $("content").value = p?.content ?? "";
+}
+
+async function guard(fn) { try { await fn(); } catch (e) { say("Fehler: " + e.message); } }
+
+$("q").oninput = () => guard(refresh);
+$("tags").onclick = (e) => {
+  const t = e.target.closest("[data-tag]")?.dataset.tag;
+  if (!t) return;
+  active.has(t) ? active.delete(t) : active.add(t);
+  guard(refresh);
+};
+$("list").onclick = (e) => {
+  const id = e.target.closest("[data-id]")?.dataset.id;
+  if (id) guard(async () => { fill(await api("/prompts/" + encodeURIComponent(id))); await refresh(); });
+};
+$("new").onclick = () => { fill(null); refresh().catch(() => {}); $("title").focus(); };
+$("save").onclick = () => guard(async () => {
+  const body = JSON.stringify({
+    title: $("title").value, description: $("desc").value, content: $("content").value,
+    tags: $("ptags").value.split(",").map((s) => s.trim()).filter(Boolean),
+  });
+  if (!$("title").value.trim() || !$("content").value) return say("Titel und Text sind erforderlich.");
+  const p = sel ? await api("/prompts/" + encodeURIComponent(sel), { method: "PUT", body }) : await api("/prompts", { method: "POST", body });
+  fill(p); await refresh(); say("Gespeichert.");
+});
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("content").value); say("Kopiert."); }
+  catch { $("content").select(); document.execCommand("copy"); say("Kopiert."); }
+};
+$("del").onclick = () => guard(async () => {
+  if (!sel || !confirm("Prompt wirklich löschen?")) return;
+  await api("/prompts/" + encodeURIComponent(sel), { method: "DELETE" });
+  fill(null); await refresh(); say("Gelöscht.");
+});
+guard(refresh);
+</script>
+</body>
+</html>

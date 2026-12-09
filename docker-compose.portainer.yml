@@ -10,7 +10,9 @@ services:
     labels:
       - wud.watch=false   # lokal gebautes Image, keine Registry
     environment:
-      REPO_URL: ${REPO_URL:?REPO_URL fehlt}
+      # Clone-URL ohne Zugangsdaten, Token getrennt in GITHUB_TOKEN
+      REPO_URL: ${REPO_URL:-https://github.com/SebastianInTheWild/prompt-vault.git}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:?GITHUB_TOKEN fehlt}
       # Anmeldung über Entra ID (empfohlen). Alle fünf setzen, sonst bleibt der Login aus.
       ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
       ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}

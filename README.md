@@ -26,7 +26,7 @@ Sicherheit: Login per Authorization-Code-Flow mit PKCE, `state` und `nonce`; die
 ## Deployment
 
 1. Fine-grained Personal Access Token auf GitHub erzeugen: nur Repo `prompt-vault`, Berechtigung *Contents: Read & Write*.
-2. `cp .env.example .env` und ausfüllen (`AUTH_TOKEN` z. B. mit `openssl rand -hex 24`, `REPO_URL` mit dem PAT).
+2. `cp .env.example .env` und ausfüllen (Entra-Werte bzw. `AUTH_TOKEN` z. B. mit `openssl rand -hex 24`, `GITHUB_TOKEN` mit dem PAT als reinen Token).
 3. `docker compose up -d --build`
 4. Reverse-Proxy mit HTTPS (z. B. Nginx Proxy Manager, Caddy, Traefik) auf `127.0.0.1:3000` zeigen lassen.
 
@@ -52,7 +52,8 @@ claude mcp add --transport http prompt-vault https://<domain>/mcp --header "Auth
 | `PROMPTS_DIR` | `./prompts` (Image: `/data/repo/prompts`) | Ordner mit den Prompt-Dateien |
 | `GIT_ENABLED` | `true` | Änderungen committen |
 | `GIT_PUSH` | `false` (Image: `true`) | nach jedem Commit pushen, beim Start `pull --rebase` |
-| `REPO_URL` | – (nur Docker, Pflicht) | Clone-URL inkl. PAT |
+| `REPO_URL` | – (nur Docker, Pflicht) | Clone-URL ohne Zugangsdaten, z. B. `https://github.com/SebastianInTheWild/prompt-vault.git` |
+| `GITHUB_TOKEN` | – (nur Docker) | Nur das PAT (Contents: Read & Write). Wird per Git-Credential-Helper zur Laufzeit eingesetzt und steht nicht in der URL. Ohne diese Variable muss `REPO_URL` die Zugangsdaten enthalten. |
 | `GIT_USER_NAME` / `GIT_USER_EMAIL` | – | Git-Identität im Container |
 
 ## Entwicklung

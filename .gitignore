@@ -4,3 +4,4 @@ dist
 *.log
 entra-app.json
 data
+/prompts/

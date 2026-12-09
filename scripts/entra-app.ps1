@@ -15,12 +15,11 @@
   Voraussetzung: Modul Microsoft.Graph.Applications (wird bei Bedarf installiert) und ein Konto,
   das App-Registrierungen und App-Rollenzuweisungen verwalten darf.
 
-  Aufruf:  .\scripts\entra-app.ps1
-           .\scripts\entra-app.ps1 -NeuesSecret
-           .\scripts\entra-app.ps1 -PublicUrl https://prompt-vault.example.com
+  Aufruf:  .\scripts\entra-app.ps1 -PublicUrl https://prompt-vault.example.com
+           .\scripts\entra-app.ps1 -PublicUrl https://prompt-vault.example.com -NeuesSecret
 #>
 param(
-    [string]$PublicUrl    = 'https://prompt-vault.example.com',
+    [Parameter(Mandatory)] [string]$PublicUrl,
     [string]$AppName      = 'Prompt Vault',
     [string]$RoleValue    = 'PromptVault.User',
     [int]   $SecretMonths = 24,
